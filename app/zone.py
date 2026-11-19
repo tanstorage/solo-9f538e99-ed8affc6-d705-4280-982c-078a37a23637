@@ -267,3 +267,22 @@ def resolve(snapshot, qname, qtype):
                 answers.extend((node, "A", ip, rec["ttl"]) for ip in rec["A"])
             return "NOERROR", answers
         return "NOERROR", answers  # pragma: no cover
+
+
+def resolve_challenge(challenge_view, qname, qtype):
+    """TXT answers contributed by active ACME DNS-01 challenges.
+
+    Returns a list of (name, value, ttl), empty when the challenge layer has
+    nothing to say (name unknown to challenges, or a qtype other than TXT/ANY).
+    Every active order referencing the name contributes its value; a value
+    shared by several orders appears exactly once.
+    """
+    if qtype not in ("TXT", "ANY"):
+        return []
+    qname = qname.lower()
+    if qname != ZONE and not qname.endswith("." + ZONE):
+        return []
+    values = challenge_view.values(qname)
+    if not values:
+        return []
+    return [(qname, value, DEFAULT_TTL) for value in values]

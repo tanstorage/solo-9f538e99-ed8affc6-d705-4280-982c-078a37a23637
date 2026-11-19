@@ -14,6 +14,7 @@ import uvicorn
 
 from .deps import runtime
 from .dns_server import start_dns_server
+from .challenges import load_view
 from .store import Store
 from .zone import snapshot_from_rows
 
@@ -49,6 +50,16 @@ def refresh_loop():
                 load_current_into_holder()
         except Exception as exc:  # keep serving the in-memory snapshot
             log(f"refresh: {exc!r}")
+        try:
+            # challenge state is committed before the view swap; if a swap was
+            # somehow missed, rebuild the view from committed rows.
+            with runtime.challenge_lock:
+                committed = load_view(runtime.store)
+                if committed.signature() != runtime.challenges.get().signature():
+                    runtime.challenges.set(committed)
+                    log("refresh: challenge state resynced from database")
+        except Exception as exc:
+            log(f"refresh challenges: {exc!r}")
 
 
 def main():
@@ -68,8 +79,11 @@ def main():
     runtime.dns_query_port = dns_port
 
     load_current_into_holder()  # restart: resume exactly the committed version
+    runtime.challenges.set(load_view(runtime.store))  # committed challenges survive restart
 
-    start_dns_server(runtime.holder.get, dns_bind, dns_port)
+    start_dns_server(
+        runtime.holder.get, dns_bind, dns_port, get_challenges=runtime.challenges.get
+    )
     log(f"authoritative UDP DNS for svc.test. on {dns_bind}:{dns_port}")
 
     threading.Thread(target=refresh_loop, daemon=True).start()
